@@ -1,12 +1,13 @@
 # Carteirada no Docker
 
 A imagem contém todo o código da aplicação, construída a partir do `Dockerfile`.
-Os dados (bancos SQLite, caches e sessão opcional do WhatsApp) ficam fora da imagem, em `./data`, para sobreviver a atualizações.
+Os dados (bancos SQLite, caches e sessão do WhatsApp) ficam fora da imagem, em `./data`, para sobreviver a atualizações.
 
 ## Dependências
 
 O app usa principalmente a biblioteca padrão do Python 3.12. `requirements.txt` instala `pymupdf`, usado para extrair texto de PDFs em `src/documentos.py` (com fallback se ausente).
-A ponte opcional de WhatsApp (`whatsapp/ponte.mjs`, Node >= 20 + Baileys) **não** está incluída nesta imagem.
+
+A ponte opcional de WhatsApp (`whatsapp/ponte.mjs`, Baileys) **está incluída**, instalada em build multi-stage a partir de `whatsapp/package-lock.json` com `npm ci --omit=dev`. A imagem final contém apenas o binário `node` (v22) e o `node_modules` de produção — sem `npm`, sem cache de apt/pip e sem ferramentas de build.
 
 ## Instalação no ZimaOS (atualização pelo painel)
 
