@@ -1,0 +1,6 @@
+# Override para buildar e testar localmente (sem publicar imagem):
+#   docker compose -f compose.yaml -f compose.local.yaml up -d --build
+services:
+  carteirada:
+    build: .
+    image: carteirada:local

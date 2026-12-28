@@ -1,0 +1,14 @@
+services:
+  carteirada:
+    image: ghcr.io/cristiandean/carteirada:latest
+    container_name: carteirada
+    restart: unless-stopped
+    environment:
+      PORT: "8765"
+      CARTEIRADA_REDE: "0.0.0.0"
+      CARTEIRADA_DB_PATH: /app/data/carteirada.db
+      CARTEIRADA_BOLSA_DB_PATH: /app/data/bolsa.db
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - ./data:/app/data
