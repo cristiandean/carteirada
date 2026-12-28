@@ -6,9 +6,12 @@ services:
     environment:
       PORT: "8765"
       CARTEIRADA_REDE: "0.0.0.0"
+      # SHA-256 da senha do usuário admin. Substitua antes de subir:
+      #   printf 'SUA_SENHA' | shasum -a 256 | cut -d' ' -f1
+      CARTEIRADA_SENHA_HASH: "SUBSTITUA_PELO_SHA256_DA_SUA_SENHA"
       CARTEIRADA_DB_PATH: /app/data/carteirada.db
       CARTEIRADA_BOLSA_DB_PATH: /app/data/bolsa.db
     ports:
-      - "127.0.0.1:8765:8765"
+      - "8765:8765"
     volumes:
       - ./data:/app/data

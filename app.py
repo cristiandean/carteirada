@@ -73,6 +73,7 @@ if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
 import rede  # noqa: F401  (conexão que não empaca em endereço morto; vale para o processo inteiro)
+import auth
 from db import init_db, conectar, agora_iso, get_config, set_config, listar_configs_publicas
 from coletor import atualizar_tudo, atualizar_cotacoes, buscar_candles
 from dados import reconstruir_historico_patrimonio, coletar_historico_ativo_politica, carregar_serie_precos
@@ -151,10 +152,12 @@ from datetime import date as _date, datetime
 PORT = int(os.environ.get("PORT", "8765"))
 LEGAIS = {"termos": {"titulo": "Termos de uso", "arquivo": "TERMOS.md"},
           "privacidade": {"titulo": "Política de privacidade", "arquivo": "PRIVACIDADE.md"}}
-# Rede local (opcional): CARTEIRADA_REDE=<IP desta máquina na rede> deixa outros aparelhos da mesma rede abrirem o app.
-# Sem a variável nada muda: só este computador acessa. O app não tem senha: com a rede aberta, quem estiver nela vê e altera tudo.
+# Rede local (opcional): CARTEIRADA_REDE=<IP/host desta máquina na rede> deixa outros aparelhos abrirem o app.
+# Com CARTEIRADA_REDE=0.0.0.0 e CARTEIRADA_SENHA_HASH definida, qualquer Host/Origin é aceito (proxy/VPN/Tailscale),
+# protegido pelo Bearer. Sem senha, mantenha o bind em 127.0.0.1 ou use um único host.
 REDE_IP = os.environ.get("CARTEIRADA_REDE", "").strip()
-HOSTS_ACEITOS = {"localhost", "127.0.0.1"} | ({REDE_IP} if REDE_IP else set())
+QUALQUER_HOST = auth.ativo() and REDE_IP == "0.0.0.0"
+HOSTS_ACEITOS = {"localhost", "127.0.0.1"} | ({REDE_IP} if REDE_IP and not QUALQUER_HOST else set())
 
 
 class Servidor(ThreadingHTTPServer):
@@ -190,9 +193,20 @@ class Handler(BaseHTTPRequestHandler):
             return False
         host = self.headers.get("Host", "").lower()
         origin = self.headers.get("Origin")
-        if host.split(":")[0] not in HOSTS_ACEITOS or (origin and origin != "http://"+host):
+        if (not QUALQUER_HOST and host.split(":")[0] not in HOSTS_ACEITOS) or (origin and origin != "http://"+host):
             self.send_error(403)
             return False
+        if auth.ativo():
+            p = urlparse(self.path).path
+            if p not in ("/api/login", "/auth.js"):
+                cabecalho = self.headers.get("Authorization", "")
+                token = cabecalho[7:].strip() if cabecalho.startswith("Bearer ") else ""
+                if not token and p == "/api/pregao/stream":
+                    # EventSource não aceita cabeçalho Authorization: usa ?token= somente no stream SSE
+                    token = parse_qs(urlparse(self.path).query).get("token", [""])[0]
+                if not auth.autorizado(token):
+                    self.send_error(401, "Unauthorized")
+                    return False
         return True
 
     def log_message(self, fmt, *args):
@@ -372,6 +386,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.end_headers()
             return self.wfile.write(b"Carteirada-local-corrigido")
+        if p == "/auth.js":
+            with open(os.path.join(STATIC_DIR, "auth.js"), "r", encoding="utf-8") as f:
+                js = "window.__CARTEIRADA_AUTH__ = " + ("true" if auth.ativo() else "false") + ";\n" + f.read()
+            data = js.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return self.wfile.write(data)
         if p == "/" or p == "/index.html":
             return self._send_file(os.path.join(STATIC_DIR, "index.html"), "text/html; charset=utf-8")
         if p == "/style.css":
@@ -778,10 +802,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
-        if urlparse(self.path).path not in self.SO_LEITURA:
-            vivo.invalidar()
         parsed = urlparse(self.path)
         p = parsed.path
+        if p == "/api/login":
+            body = self._read_json()
+            if (auth.ativo() and str(body.get("usuario", "")) == auth.USUARIO
+                    and auth.verificar_senha(body.get("senha"))):
+                return self._send_json({"ok": True, "usuario": auth.USUARIO, "token": auth.emitir_token()})
+            return self._send_json({"ok": False, "erro": "Usuário ou senha inválidos."}, 401)
+        if p not in self.SO_LEITURA:
+            vivo.invalidar()
         body = self._read_json()
         if p == "/api/notificacoes/fila/processar" and ROTINAS.modo_offline:
             return self._send_json({"ok":False,"erro":"O envio está pausado no modo offline."})
@@ -1498,6 +1528,11 @@ def _rota_bolsa(p: str, qs: dict) -> tuple:
 
 
 def main():
+    if auth.ativo() and not auth.HASH_VALIDA:
+        raise SystemExit(
+            "CARTEIRADA_SENHA_HASH inválido: use o SHA-256 (64 caracteres hex) da senha de admin.\n"
+            "Gere com: printf 'SUA_SENHA' | shasum -a 256 | cut -d' ' -f1"
+        )
     init_db()
     srv = Servidor(("0.0.0.0" if REDE_IP else "127.0.0.1", PORT), Handler)
     if os.environ.get("CARTEIRADA_SKIP_AUTO") != "1":
@@ -1539,7 +1574,8 @@ def main():
     __import__("signal").signal(__import__("signal").SIGTERM, _ao_encerrar)
     print(f"Carteirada V3.3 rodando em http://127.0.0.1:{PORT}")
     if REDE_IP:
-        print(f"Aberto para a rede local em http://{REDE_IP}:{PORT} (sem senha: feche quando terminar)")
+        aviso = "com autenticação (usuário admin)" if auth.ativo() else "sem senha: feche quando terminar"
+        print(f"Aberto para a rede local em http://{REDE_IP}:{PORT} ({aviso})")
     print("Pressione Ctrl+C para encerrar.")
     try:
         srv.serve_forever()
