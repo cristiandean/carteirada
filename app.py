@@ -198,7 +198,9 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if auth.ativo():
             p = urlparse(self.path).path
-            if p not in ("/api/login", "/auth.js"):
+            # O casco estático (/, index.html, auth.js, *.js/css) é público para o navegador
+            # exibir a tela de login; todos os dados e ações (/api/*, /mcp) exigem Bearer.
+            if (p.startswith("/api/") or p == "/mcp") and p != "/api/login":
                 cabecalho = self.headers.get("Authorization", "")
                 token = cabecalho[7:].strip() if cabecalho.startswith("Bearer ") else ""
                 if not token and p == "/api/pregao/stream":
