@@ -158,6 +158,8 @@ LEGAIS = {"termos": {"titulo": "Termos de uso", "arquivo": "TERMOS.md"},
 REDE_IP = os.environ.get("CARTEIRADA_REDE", "").strip()
 QUALQUER_HOST = auth.ativo() and REDE_IP == "0.0.0.0"
 HOSTS_ACEITOS = {"localhost", "127.0.0.1"} | ({REDE_IP} if REDE_IP and not QUALQUER_HOST else set())
+# Rotas com autenticação própria: não exigem o Bearer do admin, senão quebram bot/MCP e ponte do WhatsApp
+AUTH_EXENTAS = {"/api/login", "/mcp", "/api/bot/acao", "/api/whatsapp/recebida"}
 
 
 class Servidor(ThreadingHTTPServer):
@@ -200,7 +202,7 @@ class Handler(BaseHTTPRequestHandler):
             p = urlparse(self.path).path
             # O casco estático (/, index.html, auth.js, *.js/css) é público para o navegador
             # exibir a tela de login; todos os dados e ações (/api/*, /mcp) exigem Bearer.
-            if (p.startswith("/api/") or p == "/mcp") and p != "/api/login":
+            if (p.startswith("/api/") or p == "/mcp") and p not in AUTH_EXENTAS:
                 cabecalho = self.headers.get("Authorization", "")
                 token = cabecalho[7:].strip() if cabecalho.startswith("Bearer ") else ""
                 if not token and p == "/api/pregao/stream":
